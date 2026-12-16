@@ -225,6 +225,16 @@ impl Console {
         }
     }
 
+    pub fn transcript_usage(&self, line: &str) {
+        self.eprintln(|c| {
+            if c {
+                format!("{} {}", "Cost:".dark_grey(), line.cyan())
+            } else {
+                format!("Cost: {line}")
+            }
+        });
+    }
+
     pub fn output_menu(&self) {
         const RAW: &str = "s — stdout · c — clipboard · q/Esc — quit without output";
         self.eprintln(|c| hint_line(c, RAW, true));

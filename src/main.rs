@@ -66,13 +66,31 @@ struct Cli {
 }
 
 #[derive(Debug, Deserialize)]
+struct TranscriptionUsage {
+    cost: Option<f64>,
+    total_tokens: Option<u64>,
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    seconds: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
 struct TranscriptionResponse {
     text: String,
+    #[serde(default)]
+    usage: Option<TranscriptionUsage>,
+}
+
+struct TranscriptionResult {
+    text: String,
+    usage: Option<TranscriptionUsage>,
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let console = Console::from_mode(cli.color);
+
+    let mut usage_line: Option<String> = None;
 
     let text = if cli.dry_run {
         console.dry_run("no recording, no API call.");
@@ -131,18 +149,20 @@ fn main() -> Result<()> {
             }
             console.active("Sending to OpenRouter…", None);
         }
-        let text = transcribe(&wav_bytes, &api_key, cli.language.as_deref())?;
-        session.save_transcript(&text, console)?;
-        text
+        let result = transcribe(&wav_bytes, &api_key, cli.language.as_deref())?;
+        session.save_transcript(&result.text, console)?;
+        usage_line = result.usage.as_ref().and_then(format_transcription_usage);
+        result.text
     };
 
     let channels = OutputChannels::from_cli(cli.stdout, cli.clipboard);
     let output_channels_explicit = cli.stdout || cli.clipboard;
+    let usage_footer = usage_line.as_deref();
     if cli.auto_send || output_channels_explicit {
-        channels.deliver(&text, console)?;
+        channels.deliver(&text, usage_footer, console)?;
     } else {
-        match output::prompt_output_channel(&text, console)? {
-            InteractiveOutput::Channels(choice) => choice.deliver(&text, console)?,
+        match output::prompt_output_channel(&text, usage_footer, console)? {
+            InteractiveOutput::Channels(choice) => choice.deliver(&text, usage_footer, console)?,
             InteractiveOutput::None => console.neutral("No output channel selected."),
         }
     }
@@ -174,6 +194,32 @@ fn format_sek(amount: f64) -> String {
         format!("{amount:.6} SEK")
     } else {
         format!("{amount:.8} SEK")
+    }
+}
+
+fn format_transcription_usage(usage: &TranscriptionUsage) -> Option<String> {
+    let mut parts = Vec::new();
+
+    if let Some(total) = usage.total_tokens {
+        match (usage.input_tokens, usage.output_tokens) {
+            (Some(input), Some(output)) => {
+                parts.push(format!("{total} tokens ({input} in / {output} out)"));
+            }
+            _ => parts.push(format!("{total} tokens")),
+        }
+    } else if let Some(seconds) = usage.seconds {
+        parts.push(format!("{seconds:.1} s audio billed"));
+    }
+
+    if let Some(cost) = usage.cost {
+        let sek = cost * SEK_PER_USD;
+        parts.push(format!("{} (~{})", format_usd(cost), format_sek(sek)));
+    }
+
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" · "))
     }
 }
 
@@ -485,7 +531,7 @@ fn encode_wav(samples: &[f32], sample_rate: u32, channels: u16) -> Result<Vec<u8
     Ok(cursor.into_inner())
 }
 
-fn transcribe(wav_bytes: &[u8], api_key: &str, language: Option<&str>) -> Result<String> {
+fn transcribe(wav_bytes: &[u8], api_key: &str, language: Option<&str>) -> Result<TranscriptionResult> {
     let audio_b64 = STANDARD.encode(wav_bytes);
 
     let mut body = serde_json::json!({
@@ -520,5 +566,8 @@ fn transcribe(wav_bytes: &[u8], api_key: &str, language: Option<&str>) -> Result
     let parsed: TranscriptionResponse = serde_json::from_str(&response_text)
         .with_context(|| format!("unexpected response JSON: {response_text}"))?;
 
-    Ok(parsed.text.trim().to_string())
+    Ok(TranscriptionResult {
+        text: parsed.text.trim().to_string(),
+        usage: parsed.usage,
+    })
 }

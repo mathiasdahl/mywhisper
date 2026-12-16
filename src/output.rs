@@ -27,14 +27,20 @@ impl OutputChannels {
         }
     }
 
-    pub fn deliver(&self, text: &str, console: Console) -> Result<()> {
+    pub fn deliver(&self, text: &str, usage_line: Option<&str>, console: Console) -> Result<()> {
         if self.stdout {
             println!("{text}");
+            if let Some(line) = usage_line {
+                println!("{line}");
+            }
         }
         if self.clipboard {
             copy_to_clipboard(text)?;
             if !self.stdout {
                 console.copied_clipboard();
+                if let Some(line) = usage_line {
+                    console.transcript_usage(line);
+                }
             }
         }
         Ok(())
@@ -46,10 +52,17 @@ pub enum InteractiveOutput {
     None,
 }
 
-pub fn prompt_output_channel(text: &str, console: Console) -> Result<InteractiveOutput> {
+pub fn prompt_output_channel(
+    text: &str,
+    usage_line: Option<&str>,
+    console: Console,
+) -> Result<InteractiveOutput> {
     console.blank_line();
     console.transcript_frame_top();
     console.transcript_body(text);
+    if let Some(line) = usage_line {
+        console.transcript_usage(line);
+    }
     console.transcript_frame_bottom();
     console.output_menu();
 
